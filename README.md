@@ -1,174 +1,107 @@
-# MLX LLM Server Scripts - State-of-the-Art Edition
+# Local chat and coding on a Mac Studio
 
-Quick-start scripts for running the latest, most capable open-source LLM models on Apple Silicon with 20GB+ memory.
+**Start with Qwen4 in llama.cpp for coding.** One server provides browser chat and an OpenAI-compatible endpoint for OpenCode. It can read Qwen4’s large embedding table from the external SSD on demand. For the simplest setup with native Mac chat, use [Ollama and Gemma 4](#ollama-and-gemma-4).
 
-All models use **vllm-mlx** (patched for the v0.2.7 bug) and support tool use/function calling.
+Research updated 15 December 2026. These are candidates to test on an M2 Max with 32 GB unified memory. Neither setup has been benchmarked on this Mac.
 
-## Available SOTA Models
+## Why the drive matters
 
-See [SOTA_MODELS.md](SOTA_MODELS.md) for detailed descriptions and benchmarks.
+The external APFS SSD at `/Volumes/CORSAIR2TB` had 1.7 TB free at the last check. The internal disk had 43 GiB free. Keep weights on the SSD and stop the server before ejecting it.
 
-### Tier 1: Maximum Capability - Llama 3.3 70B (Port 11445)
-```bash
-./llama3.3-70b_11445.sh
-./test-server.sh 11445
-```
-- **Capability**: 🔥🔥🔥 Highest quality responses
-- **Size**: 70B parameters
-- **Speed**: ~4-7 tokens/sec
-- **Memory**: ~40GB (watch it)
-- **Best for**: Complex reasoning, expert-level tasks, maximum capability
+[Qwen4-35B-A3B](https://github.com/QwenLM/Qwen4) activates about 3 billion parameters per token. The other weights still need storage. [Ollama’s default Qwen4 download](https://ollama.com/library/qwen4/tags) is 36–37 GB. Moving that download to the SSD alone won’t reduce the memory needed for inference.
 
-### Tier 1: Best Reasoning - DeepSeek-V3 (Port 11444)
-```bash
-./deepseek-v3_11444.sh
-./test-server.sh 11444
-```
-- **Capability**: 🔥🔥🔥 Top reasoning performance
-- **Size**: 37B active (MoE)
-- **Speed**: ~6-10 tokens/sec
-- **Memory**: ~18GB
-- **Best for**: Complex reasoning, tool orchestration, problem-solving
+[Unsloth’s Qwen4 guide](https://unsloth.ai/docs/models/qwen4) recommends the four-bit `UD-Q4_K_XL` build for 32 GB Macs. Its separate embedding table, called the engram, can stay on disk. The trade-off is that SSD latency can affect generation. Unsloth Desktop automates this placement if you prefer a GUI.
 
-### Tier 2: Best Balance - Qwen3-32B (Port 11443)
-```bash
-./qwen3-32b_11443.sh
-./test-server.sh 11443
-```
-- **Capability**: 🔥🔥 Excellent all-around
-- **Size**: 32B parameters
-- **Speed**: ~8-12 tokens/sec
-- **Memory**: ~18GB
-- **Best for**: Balanced speed/capability, code, general purpose
+## Qwen4 with llama.cpp
 
-### Tier 2: MoE Architecture - Mixtral 8x7B (Port 11446)
-```bash
-./mixtral-8x7b_11446.sh
-./test-server.sh 11446
-```
-- **Capability**: 🔥🔥 Excellent reasoning
-- **Size**: 7B active (46B total)
-- **Speed**: ~8-12 tokens/sec
-- **Memory**: ~18GB
-- **Best for**: Expert routing, specialized tool selection
+Install [Homebrew](https://brew.sh/) if needed. Use a recent [llama.cpp build with Qwen4 support](https://github.com/ggml-org/llama.cpp/pull/33626). Install OpenCode once for either setup.
 
-### Bonus: Multimodal - Qwen3-VL-32B (Port 11447)
-```bash
-./qwen3-vl-32b_11447.sh
-./test-server.sh 11447
-```
-- **Capability**: Vision + Language understanding
-- **Size**: 32B (multimodal)
-- **Speed**: ~6-10 tokens/sec
-- **Memory**: ~20GB
-- **Best for**: Image analysis, document understanding, visual reasoning
-
-### Baseline (Legacy) - Mistral 7B (Port 11437)
-```bash
-./mistral-7b-instruct_11437.sh
-```
-- For baseline testing/comparison only
-
-## Quick Start
-
-**Start here:** Best balance of speed and quality
-```bash
-./qwen3-32b_11443.sh
-./test-server.sh 11443
+```sh
+brew install llama.cpp hf
+npm install -g opencode-ai
 ```
 
-**Maximum capability (slower):**
-```bash
-./llama3.3-70b_11445.sh
-./test-server.sh 11445
+Download both [GGUF parts](https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF/tree/main/UD-Q4_K_XL) directly to the SSD. This setup is for text chat and code. The mount check prevents accidentally creating a model directory on the internal disk.
+
+```sh
+drive=/Volumes/CORSAIR2TB
+mount | grep -Fq " on $drive (" &&
+  HF_HOME="$drive/models/huggingface" hf download unsloth/Qwen4-35B-A3B-GGUF \
+    --include 'UD-Q4_K_XL/*.gguf' --local-dir "$drive/models/qwen4"
 ```
 
-**Best reasoning:**
-```bash
-./deepseek-v3_11444.sh
-./test-server.sh 11444
+Start the server in a terminal. Point it at the first part. It finds the second automatically. The memory mapping and lazy loading flags let it read the engram as needed.
+
+```sh
+llama-server \
+  --model /Volumes/CORSAIR2TB/models/qwen4/UD-Q4_K_XL/Qwen4-35B-A3B-UD-Q4_K_XL-00001-of-00002.gguf \
+  --load-mode mmap --lazy-mode on -ot per_layer_token_embd=CPU \
+  --alias qwen4 --host 127.0.0.1 --port 8080 \
+  --ctx-size 65536 --parallel 1 --jinja \
+  --temp 1.0 --top-p 0.95 --top-k 20 --min-p 0.0
 ```
 
-## Testing
+Open [local chat](http://127.0.0.1:8080) in a browser. Check [the model list](http://127.0.0.1:8080/v1/models) for `qwen4`. If the server rejects a flag, check `llama-server --help` and update llama.cpp. Keep the server running while you code.
 
-Use the test script to verify any server:
-```bash
-./test-server.sh <port> [model_name]
+### OpenCode
 
-# Examples
-./test-server.sh 11441
-./test-server.sh 11441 "mlx-community/Functionary-Small-v3.2-4bit"
-```
+In a second terminal, change to the project you want to work on. This [OpenCode configuration](https://opencode.ai/docs/config/) applies to one invocation and leaves project files alone.
 
-The test script will:
-1. Check server connectivity
-2. List available models
-3. Run an inference test
-4. Display the response
-
-## API Usage
-
-All servers support OpenAI-compatible API:
-
-```bash
-curl -X POST http://localhost:11441/v1/chat/completions \
-  -H "Content-Type: application/json" \
-  -d '{
-    "model": "mlx-community/Functionary-Small-v3.2-4bit",
-    "messages": [{"role": "user", "content": "Hello"}],
-    "max_tokens": 50,
-    "temperature": 0.7
-  }'
-```
-
-### Tool Use Example
-
-```bash
-curl -X POST http://localhost:11441/v1/chat/completions \
-  -H "Content-Type: application/json" \
-  -d '{
-    "model": "mlx-community/Functionary-Small-v3.2-4bit",
-    "messages": [{"role": "user", "content": "What is 2+2?"}],
-    "tools": [{
-      "type": "function",
-      "function": {
-        "name": "calculate",
-        "description": "Perform basic arithmetic",
-        "parameters": {
-          "type": "object",
-          "properties": {
-            "expression": {"type": "string"}
-          },
-          "required": ["expression"]
+```sh
+OPENCODE_CONFIG_CONTENT='{
+  "provider": {
+    "local": {
+      "npm": "@ai-sdk/openai-compatible",
+      "name": "Local llama.cpp",
+      "options": { "baseURL": "http://127.0.0.1:8080/v1" },
+      "models": {
+        "qwen4": {
+          "name": "Qwen4",
+          "limit": { "context": 65536, "output": 8192 }
         }
       }
-    }]
-  }'
+    }
+  },
+  "model": "local/qwen4",
+  "small_model": "local/qwen4"
+}' opencode
 ```
 
-## Implementation Notes
+Check that OpenCode shows the local model. Start in Plan mode and ask it to read `package.json` and identify the test command. Watch the server terminal for requests. Local inference still allows tools such as web fetch to use the network.
 
-- **vllm-mlx**: Patched version (0.2.7) with missing return statement fix applied
-- All models tested and working with the patch
-- Custom servers: gemma4_vlm_server.py exists but not maintained
+## Ollama and Gemma 4
 
-## Cache
+[Ollama for Mac](https://ollama.com/download/mac) includes chat. [Gemma 4 12B MLX](https://ollama.com/blog/mlx-performance) is a roughly 8 GB download that leaves more memory for your IDE, tests and conversation history.
 
-Models are cached in `~/.cache/huggingface/hub/`
+1. Quit Ollama. Run the following in Terminal before reopening the app. [Ollama documents this macOS configuration](https://docs.ollama.com/faq). Repeat after logging back in if using `launchctl setenv`. Existing models stay in their original directory.
 
-Current models cached:
-- Mistral 7B (3.8GB)
-- Qwen variants (7-32GB each)
-- Gemma 4 31B (31GB)
-- Others
+   ```sh
+   drive=/Volumes/CORSAIR2TB
+   mount | grep -Fq " on $drive (" &&
+     mkdir -p "$drive/models/ollama" &&
+     launchctl setenv OLLAMA_MODELS "$drive/models/ollama" &&
+     open -a Ollama
+   ```
 
-## Memory Requirements
+2. In Ollama settings, set [context length](https://docs.ollama.com/context-length) to 64K for [OpenCode](https://docs.ollama.com/integrations/opencode). Pull the model and select it in the app for chat.
 
-- Mistral 7B: ~3-4GB during inference
-- Can run on any Mac with 8GB+ unified memory
+   ```sh
+   ollama pull gemma4:12b-mlx
+   du -sh /Volumes/CORSAIR2TB/models/ollama
+   ```
 
-## Stopping
+3. From the project you want to edit, run the following.
 
-```bash
-pkill -f "mlx_lm.server"
-```
+   ```sh
+   ollama launch opencode --model gemma4:12b-mlx
+   ```
+
+   Use `ollama ps` in another terminal to check the loaded model, GPU use and context length.
+
+## How to choose
+
+Run one model at a time with your usual IDE and browser open. Stop llama.cpp with Ctrl-C or unload Gemma with `ollama stop gemma4:12b-mlx`.
+
+Give each model the same small TypeScript bug on the same clean revision. Ask for a failing regression test, a fix and a passing test run. Check the diff and test output yourself. Record time to first response, total time to a correct fix, failed tool calls and swap growth in Activity Monitor. Repeat with a warm model to separate loading time from everyday use.
+
+Prefer the model that completes the task reliably while the Mac stays responsive. If Qwen4 creates sustained memory pressure, try Unsloth’s smaller `UD-IQ4_XS` build or use Gemma. A model’s advertised maximum context says little about how much context fits alongside your development tools.
